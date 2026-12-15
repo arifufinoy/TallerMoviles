@@ -40,7 +40,11 @@ flutter {
     source = "../.."
 }
 
-// IMPORTANTE: Dependencia de biometría (va FUERA del bloque android { })
+// IMPORTANTE: las dependencias van FUERA del bloque android { }
 dependencies {
+    // BiometricPrompt (autenticación con huella)
     implementation("androidx.biometric:biometric:1.1.0")
+    // Pigeon genera funciones `suspend` para los métodos @async y usa
+    // CoroutineScope/Dispatchers en el código generado.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

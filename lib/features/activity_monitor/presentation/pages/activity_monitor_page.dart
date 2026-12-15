@@ -2,13 +2,17 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/di/injection_container.dart';
+import '../../../../core/theme/clay_theme.dart';
+import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/clay.dart';
+import '../../../history/presentation/widgets/save_session_card.dart';
 import '../../domain/entities/motion_activity.dart';
 import '../cubit/activity_monitor_cubit.dart';
 import '../cubit/activity_monitor_state.dart';
 import '../widgets/calibration_sheet.dart';
 import '../widgets/fall_alert_dialog.dart';
 
-/// RETO: Detector de actividad física con aviso por voz.
+/// RETO: Detector de actividad física con aviso por voz y caídas.
 class ActivityMonitorPage extends StatelessWidget {
   const ActivityMonitorPage({super.key});
 
@@ -43,12 +47,10 @@ class _ActivityMonitorViewState extends State<_ActivityMonitorView> {
     if (!mounted) return;
     cubit.resolveFall(isOk: ok ?? true);
     if (ok == false) {
-      ScaffoldMessenger.of(this.context).showSnackBar(
-        const SnackBar(
-          content: Text('Pide ayuda a alguien cercano o llama al 911.'),
-          backgroundColor: Colors.red,
-          duration: Duration(seconds: 6),
-        ),
+      showClaySnack(
+        this.context,
+        'Pide ayuda a alguien cercano o llama al 911.',
+        error: true,
       );
     }
   }
@@ -60,52 +62,55 @@ class _ActivityMonitorViewState extends State<_ActivityMonitorView> {
           prev.pendingFall != curr.pendingFall ||
           prev.errorMessage != curr.errorMessage,
       listener: (context, state) {
-        if (state.pendingFall != null) {
-          _showFallDialog(context);
-        }
+        if (state.pendingFall != null) _showFallDialog(context);
         if (state.errorMessage != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(state.errorMessage!),
-              backgroundColor: Colors.red,
-            ),
-          );
+          showClaySnack(context, state.errorMessage!, error: true);
         }
       },
       builder: (context, state) {
         final cubit = context.read<ActivityMonitorCubit>();
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Detector de actividad'),
-            backgroundColor: const Color(0xFF6366F1),
-            foregroundColor: Colors.white,
-            actions: [
-              IconButton(
-                tooltip: 'Calibración',
-                icon: const Icon(Icons.tune),
-                onPressed: () => CalibrationSheet.show(context),
-              ),
-            ],
-          ),
+        return ClayScaffold(
+          title: 'Detector de actividad',
+          subtitle: 'Reto · voz y detección de caídas',
+          actions: [
+            ClayIconButton(
+              icon: Icons.tune_rounded,
+              tooltip: 'Calibración',
+              onPressed: () => CalibrationSheet.show(context),
+            ),
+          ],
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
             children: [
               _ActivityHero(state: state),
-              const SizedBox(height: 16),
-              if (state.isActive && !state.voiceReady) const _VoiceWarning(),
+              const SizedBox(height: 20),
+              if (state.isActive && !state.voiceReady) ...[
+                const _VoiceWarning(),
+                const SizedBox(height: 20),
+              ],
+              _SessionStats(state: state),
+              const SizedBox(height: 20),
+              ClayButton(
+                label: state.isActive ? 'Detener' : 'Iniciar detector',
+                icon: state.isActive
+                    ? Icons.stop_rounded
+                    : Icons.play_arrow_rounded,
+                color: state.isActive ? ClayColors.red : ClayColors.green,
+                loading: state.status == MonitorStatus.starting,
+                onPressed: state.isActive ? cubit.stop : cubit.start,
+              ),
+              if (state.canSave) ...[
+                const SizedBox(height: 20),
+                SaveSessionCard(
+                  draft: cubit.buildDraft(),
+                  onDone: cubit.discardSession,
+                ),
+              ],
+              const SizedBox(height: 20),
               _LiveMetrics(state: state),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
               _LogCard(state: state),
             ],
-          ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: state.status == MonitorStatus.starting
-                ? null
-                : (state.isActive ? cubit.stop : cubit.start),
-            backgroundColor: state.isActive ? Colors.red : Colors.green,
-            foregroundColor: Colors.white,
-            icon: Icon(state.isActive ? Icons.stop : Icons.play_arrow),
-            label: Text(state.isActive ? 'Detener' : 'Iniciar detector'),
           ),
         );
       },
@@ -121,49 +126,98 @@ class _ActivityHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activity = state.announced;
-    final color = switch (activity) {
-      MotionActivity.running => Colors.deepOrange,
-      MotionActivity.walking => Colors.blue,
-      MotionActivity.stationary => Colors.grey,
-      null => const Color(0xFF6366F1),
-    };
-    final icon = switch (activity) {
-      MotionActivity.running => Icons.directions_run,
-      MotionActivity.walking => Icons.directions_walk,
-      MotionActivity.stationary => Icons.accessibility_new,
-      null => Icons.sensors,
+    final (Color surface, Color accent, IconData icon) = switch (activity) {
+      MotionActivity.running => (
+        ClayColors.peach,
+        ClayColors.orange,
+        Icons.directions_run_rounded,
+      ),
+      MotionActivity.walking => (
+        ClayColors.sky,
+        ClayColors.blue,
+        Icons.directions_walk_rounded,
+      ),
+      MotionActivity.stationary => (
+        ClayColors.mint,
+        ClayColors.green,
+        Icons.accessibility_new_rounded,
+      ),
+      null => (ClayColors.lilac, ClayColors.primary, Icons.sensors_rounded),
     };
     final title = !state.isActive
         ? 'Detector apagado'
         : (activity?.label ?? 'Detectando…');
 
-    return Card(
-      elevation: 4,
-      color: color,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
-        child: Column(
-          children: [
-            Icon(icon, size: 96, color: Colors.white),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
+    return ClayContainer(
+      color: surface,
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+      child: Column(
+        children: [
+          ClayIconBadge(
+            icon: icon,
+            color: ClayColors.surface,
+            iconColor: accent,
+            size: 104,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.w900,
+              color: accent,
             ),
-            const SizedBox(height: 4),
-            Text(
-              state.isActive
-                  ? 'Último aviso por voz'
-                  : 'Presiona "Iniciar detector" y sube el volumen',
-              style: const TextStyle(color: Colors.white70),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            state.isActive
+                ? 'Último aviso por voz'
+                : 'Presiona "Iniciar detector" y sube el volumen',
+            style: const TextStyle(color: ClayColors.inkSoft),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SessionStats extends StatelessWidget {
+  final ActivityMonitorState state;
+  const _SessionStats({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClayContainer(
+      color: ClayColors.surface,
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          ClayStat(
+            icon: Icons.directions_walk_rounded,
+            value: Fmt.thousands(state.steps),
+            label: 'pasos',
+            color: ClayColors.primary,
+          ),
+          ClayStat(
+            icon: Icons.speed_rounded,
+            value: state.cadence.round().toString(),
+            label: 'pasos/min',
+            color: ClayColors.blue,
+          ),
+          ClayStat(
+            icon: Icons.timer_rounded,
+            value: Fmt.clock(state.sessionDuration),
+            label: 'tiempo',
+            color: ClayColors.green,
+          ),
+          ClayStat(
+            icon: Icons.personal_injury_rounded,
+            value: '${state.fallsDetected}',
+            label: 'caídas',
+            color: ClayColors.red,
+          ),
+        ],
       ),
     );
   }
@@ -178,53 +232,50 @@ class _LiveMetrics extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = state.reading;
     final debounce = state.config.debounceMs;
-    final progress = state.candidate == null || state.candidate == state.announced
+    final progress =
+        state.candidate == null || state.candidate == state.announced
         ? 0.0
         : (state.candidateStableMs / debounce).clamp(0.0, 1.0);
 
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Sensor en vivo',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _metric('Lectura', r?.activity.label ?? '—'),
-                _metric('Desv. est.',
-                    r == null ? '—' : '${r.std.toStringAsFixed(2)} m/s²'),
-                _metric('|a| media',
-                    r == null ? '—' : '${r.meanMagnitude.toStringAsFixed(1)} m/s²'),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              progress > 0
-                  ? 'Confirmando "${state.candidate!.label}"… '
+    return ClayContainer(
+      color: ClayColors.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Sensor en vivo',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              ClayStat(value: r?.activity.label ?? '—', label: 'lectura'),
+              ClayStat(
+                value: r == null ? '—' : r.std.toStringAsFixed(2),
+                label: 'desv. est.\nm/s²',
+              ),
+              ClayStat(
+                value: r?.recentSteps?.toString() ?? '—',
+                label: 'pasos en\n2 s',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            progress > 0
+                ? 'Confirmando "${state.candidate!.label}"… '
                       '${state.candidateStableMs} / $debounce ms'
-                  : 'Estado estable',
-              style: TextStyle(color: Colors.grey[700], fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            LinearProgressIndicator(value: progress),
-          ],
-        ),
+                : 'Estado estable',
+            style: const TextStyle(color: ClayColors.inkSoft, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(value: progress, minHeight: 8),
+          ),
+        ],
       ),
-    );
-  }
-
-  Widget _metric(String label, String value) {
-    return Column(
-      children: [
-        Text(value,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-        Text(label, style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-      ],
     );
   }
 }
@@ -234,14 +285,20 @@ class _VoiceWarning extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      color: Colors.amber[100],
-      child: const ListTile(
-        leading: Icon(Icons.record_voice_over, color: Colors.orange),
-        title: Text('Voz en español no confirmada'),
-        subtitle: Text(
-            'Instala la voz en español en Ajustes › Sistema › Idioma › '
-            'Salida de texto a voz (Speech Services de Google).'),
+    return const ClayContainer(
+      color: ClayColors.butter,
+      child: Row(
+        children: [
+          Icon(Icons.record_voice_over_rounded, color: ClayColors.amber),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Voz en español no confirmada. Instálala en Ajustes › Sistema › '
+              'Idioma › Salida de texto a voz.',
+              style: TextStyle(color: ClayColors.ink),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -252,43 +309,48 @@ class _LogCard extends StatelessWidget {
 
   const _LogCard({required this.state});
 
+  static String _hhmmss(DateTime t) =>
+      '${Fmt.two(t.hour)}:${Fmt.two(t.minute)}:${Fmt.two(t.second)}';
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Historial',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            if (state.log.isEmpty)
-              Text('Sin eventos todavía',
-                  style: TextStyle(color: Colors.grey[600])),
-            for (final e in state.log.take(15))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_hhmmss(e.time),
-                        style: TextStyle(color: Colors.grey[600])),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(e.message)),
-                  ],
-                ),
+    return ClayContainer(
+      color: ClayColors.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Registro de eventos',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 10),
+          if (state.log.isEmpty)
+            const Text(
+              'Sin eventos todavía',
+              style: TextStyle(color: ClayColors.inkSoft),
+            ),
+          for (final e in state.log.take(15))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _hhmmss(e.time),
+                    style: const TextStyle(color: ClayColors.inkSoft),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      e.message,
+                      style: const TextStyle(color: ClayColors.ink),
+                    ),
+                  ),
+                ],
               ),
-            const SizedBox(height: 60), // espacio para el FAB
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
-
-  static String _hhmmss(DateTime t) =>
-      '${t.hour.toString().padLeft(2, '0')}:'
-      '${t.minute.toString().padLeft(2, '0')}:'
-      '${t.second.toString().padLeft(2, '0')}';
 }

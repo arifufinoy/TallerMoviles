@@ -1,6 +1,6 @@
-import 'dart:math' as math;
-
 import 'package:equatable/equatable.dart';
+
+export '../../../../core/sensors/accel_sample.dart';
 
 /// Estados de actividad que la app detecta y anuncia por voz.
 enum MotionActivity {
@@ -33,20 +33,6 @@ enum MotionActivity {
   }
 }
 
-/// Muestra cruda del acelerómetro (m/s², incluye la gravedad).
-class AccelSample {
-  final DateTime time;
-  final double x;
-  final double y;
-  final double z;
-  final double magnitude;
-
-  /// Magnitud resultante de los tres ejes: |a| = √(x² + y² + z²).
-  /// Es independiente de cómo esté orientado el teléfono en el bolsillo.
-  AccelSample(this.time, this.x, this.y, this.z)
-      : magnitude = math.sqrt(x * x + y * y + z * z);
-}
-
 /// Resultado de clasificar una ventana de datos.
 class ActivityReading extends Equatable {
   final MotionActivity activity;
@@ -59,13 +45,23 @@ class ActivityReading extends Equatable {
 
   final int sampleCount;
 
+  /// Pasos detectados en la ventana de cadencia (null si no se usó).
+  final int? recentSteps;
+
   const ActivityReading({
     required this.activity,
     required this.std,
     required this.meanMagnitude,
     required this.sampleCount,
+    this.recentSteps,
   });
 
   @override
-  List<Object?> get props => [activity, std, meanMagnitude, sampleCount];
+  List<Object?> get props => [
+    activity,
+    std,
+    meanMagnitude,
+    sampleCount,
+    recentSteps,
+  ];
 }

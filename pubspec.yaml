@@ -1,7 +1,7 @@
 name: fitness_tracker
-description: App de fitness con Platform Channels
+description: App de fitness con Pigeon, plugins y Supabase
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.14.0
@@ -21,19 +21,27 @@ dependencies:
   # Inyección de dependencias
   get_it: ^9.3.0
 
-  # Manejo de permisos
+  # Manejo de permisos (ACTIVITY_RECOGNITION)
   permission_handler: ^13.1.1
 
-  # ─── RETO: detector de actividad con aviso por voz ───
-  # Datos crudos del acelerómetro (actividad + detección de caídas)
+  # ─── Plugins que reemplazan a los Platform Channels manuales ───
+  # GPS y ubicación
+  geolocator: ^14.2.0
+  # Acelerómetro (pasos, detector de actividad y caídas)
   sensors_plus: ^7.1.1
-  # Síntesis de voz (motor TTS nativo de Android, en español)
+
+  # Síntesis de voz (reto)
   flutter_tts: ^4.2.5
+
+  # BaaS: historial de actividad (CRUD)
+  supabase_flutter: ^2.18.5
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Generador de código para la autenticación biométrica (Pigeon)
+  pigeon: ^30.0.5
 
 flutter:
   uses-material-design: true

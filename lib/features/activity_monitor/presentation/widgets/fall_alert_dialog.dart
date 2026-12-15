@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/clay_theme.dart';
+import '../../../../core/widgets/clay.dart';
+
 /// Diálogo "¿Estás bien?" que aparece al detectar una caída.
 ///
 /// Si en [reminderAfter] (15 s) el usuario no responde, aparece un mensaje
@@ -66,12 +69,18 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final remaining = (widget.reminderAfter.inSeconds - _elapsed)
-        .clamp(0, widget.reminderAfter.inSeconds);
+    final remaining = (widget.reminderAfter.inSeconds - _elapsed).clamp(
+      0,
+      widget.reminderAfter.inSeconds,
+    );
 
     return AlertDialog(
-      icon: const Icon(Icons.warning_amber_rounded,
-          color: Colors.red, size: 56),
+      icon: const ClayIconBadge(
+        icon: Icons.warning_amber_rounded,
+        color: ClayColors.rose,
+        iconColor: ClayColors.red,
+        size: 72,
+      ),
       title: const Text('¿Estás bien?', textAlign: TextAlign.center),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -84,42 +93,53 @@ class _FallAlertDialogState extends State<FallAlertDialog> {
           if (!_showReminder)
             Text(
               'Esperando respuesta… $remaining s',
-              style: TextStyle(color: Colors.grey[600], fontSize: 12),
+              style: const TextStyle(color: ClayColors.inkSoft, fontSize: 12),
             ),
           if (_showReminder)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: 0.1),
+                color: ClayColors.rose,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.red),
+                border: Border.all(color: ClayColors.red, width: 2),
               ),
               child: Text(
                 'No hemos recibido respuesta en ${widget.reminderAfter.inSeconds} s.\n'
                 'Por favor, toca un botón para confirmar que estás bien.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  color: Colors.red,
+                  color: ClayColors.red,
                   fontWeight: FontWeight.bold,
                 ),
               ),
             ),
         ],
       ),
-      actionsAlignment: MainAxisAlignment.spaceEvenly,
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       actions: [
-        OutlinedButton.icon(
-          onPressed: () => Navigator.of(context).pop(false),
-          icon: const Icon(Icons.sos),
-          label: const Text('Necesito ayuda'),
-          style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-        ),
-        FilledButton.icon(
-          onPressed: () => Navigator.of(context).pop(true),
-          icon: const Icon(Icons.check),
-          label: const Text('Estoy bien'),
-          style: FilledButton.styleFrom(backgroundColor: Colors.green),
+        Row(
+          children: [
+            Expanded(
+              child: ClayButton(
+                label: 'Necesito ayuda',
+                icon: Icons.sos,
+                color: ClayColors.red,
+                height: 52,
+                onPressed: () => Navigator.of(context).pop(false),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: ClayButton(
+                label: 'Estoy bien',
+                icon: Icons.check_rounded,
+                color: ClayColors.green,
+                height: 52,
+                onPressed: () => Navigator.of(context).pop(true),
+              ),
+            ),
+          ],
         ),
       ],
     );

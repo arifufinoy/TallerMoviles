@@ -26,8 +26,9 @@ class StableStateDebouncer<T> {
   T? get candidate => _candidate;
 
   /// Tiempo que el candidato actual lleva estable.
-  Duration stableFor(DateTime now) =>
-      _candidateSince == null ? Duration.zero : now.difference(_candidateSince!);
+  Duration stableFor(DateTime now) => _candidateSince == null
+      ? Duration.zero
+      : now.difference(_candidateSince!);
 
   /// Registra una lectura. Devuelve el estado a anunciar o `null`.
   T? add(T state, DateTime now) {

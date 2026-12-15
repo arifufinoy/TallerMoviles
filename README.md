@@ -1,269 +1,352 @@
-# Fitness Tracker — Taller 13: Platform Channels + Reto
+# Fitness Tracker v2: Pigeon + plugins + Supabase
 
-Aplicación Flutter para Android que usa **Platform Channels** para acceder a
-funciones nativas (biometría, acelerómetro y GPS) y, como reto, un **detector
-de actividad física con aviso por voz y detección de caídas** hecho con
-plugins (`sensors_plus` + `flutter_tts`).
+App Flutter para Android:
+
+- autenticación con huella,
+- contador de pasos,
+- ruta GPS,
+- **detector de actividad con aviso por voz y detección de caídas** (reto),
+- **historial de actividad física en la nube (CRUD con Supabase)**.
+
+Interfaz con **claymorfismo**.
+
+| Versión | Qué cambió |
+|---|---|
+| v1 (Taller 13) | Platform Channels escritos a mano (MethodChannel / EventChannel) |
+| **v2** | **Pigeon** para la biometría, **geolocator** para GPS, **sensors_plus** para el acelerómetro, **CRUD en Supabase**, sensores recalibrados con datos reales, rediseño clay |
 
 ---
 
 ## 1. Puesta en marcha
 
-El repositorio contiene solo los archivos propios del taller. Los archivos que
-genera Flutter (Gradle wrapper, `settings.gradle.kts`, iconos, estilos…) se
-crean con `flutter create`, que **no sobrescribe** los archivos existentes.
-
-En Windows basta con ejecutar `configurar_proyecto.bat` (doble clic), o a mano:
+Doble clic en **`configurar_proyecto.bat`**, o a mano:
 
 ```bash
 cd fitness_tracker
 flutter create --org com.tuinstituto --project-name fitness_tracker --platforms android .
 flutter pub get
+dart run pigeon --input pigeons/device_api.dart   # genera el código Pigeon
 flutter analyze
 flutter test
-flutter run            # con el celular conectado por USB
+flutter run                     # o: flutter build apk --release
 ```
 
-APK para la demostración en campo traviesa:
+`flutter create .` solo crea los archivos que faltan y no sobrescribe los del
+proyecto. Pigeon genera dos archivos que también se suben al repositorio:
+
+- `lib/core/platform/device_api.g.dart`
+- `android/app/src/main/kotlin/com/tuinstituto/fitness_tracker/DeviceApi.g.kt`
+
+Requisitos de Android: **SDK Platform 37** (lo exige `permission_handler`) y
+licencias aceptadas (`flutter doctor --android-licenses`).
+
+---
+
+## 2. De Platform Channels a Pigeon y plugins
+
+| Funcionalidad | v1 (Taller 13) | v2 | Archivos |
+|---|---|---|---|
+| Biometría | `MethodChannel('…/biometric')` + `invokeMethod('authenticate')` | **Pigeon** (`BiometricHostApi`) | `pigeons/device_api.dart`, `MainActivity.kt`, `biometric_datasource.dart` |
+| GPS | `MethodChannel` + `EventChannel` + `LocationManager` en Kotlin | **geolocator** | `gps_datasource.dart`, `tracking_cubit.dart` |
+| Acelerómetro | `EventChannel` + `SensorEventListener` en Kotlin | **sensors_plus** | `core/sensors/*` |
+| Pantalla encendida (reto) | `MethodChannel('…/screen')` | **Pigeon** (`ScreenHostApi`) | `screen_service.dart` |
+
+`MainActivity.kt` pasó de unas 400 líneas con tres canales a solo implementar
+las dos interfaces que genera Pigeon.
+
+### ¿Por qué Pigeon para la biometría?
+
+Con `MethodChannel` el nombre del método (`'authenticate'`) y los datos
+(`bool`, `Map`) son strings y `dynamic`. Si Dart y Kotlin no coinciden, el
+error aparece **en ejecución**. Pigeon genera, a partir de una definición en
+Dart, el código de **ambos lados** con tipos:
+
+```dart
+// pigeons/device_api.dart
+enum BiometricStatus { available, noHardware, notEnrolled, unavailable }
+class BiometricResult { bool success; String message; }
+
+@HostApi()
+abstract class BiometricHostApi {
+  BiometricStatus checkBiometricSupport();
+  @async
+  BiometricResult authenticate(String title, String subtitle);
+}
+```
+
+- En Kotlin, `@async` se convierte en una función **`suspend`**.
+  `MainActivity` convierte los callbacks de `BiometricPrompt` en un único
+  resultado con `suspendCancellableCoroutine` (por eso se añade
+  `kotlinx-coroutines-android`).
+- El `enum` tipado permite mensajes concretos, por ejemplo
+  *"No hay huellas registradas"*, en lugar de un `false` genérico.
+- Si cambias la definición y regeneras, el compilador obliga a actualizar
+  Kotlin y Dart.
+
+La biometría se queda con código nativo propio (Pigeon) porque el ejercicio lo
+pide así. Para GPS y sensores existen plugins maduros que ya resuelven
+permisos, ciclo de vida y streams, así que no tiene sentido mantener ese
+código nativo.
+
+---
+
+## 3. Ajuste de sensores (datos de la prueba en campo)
+
+Resultados de la prueba de la v1:
+
+| Problema observado | Causa | Corrección v2 |
+|---|---|---|
+| **20 pasos reales → 40–50 contados** | El método del taller contaba cada cruce de 12 m/s². Cada pisada genera varios cruces (golpe del talón, rebote, impulso de la punta ~200 ms después, vibración). | Nuevo `StepDetector` (abajo) |
+| **Decía "caminando" sin caminar** | Mover o girar el teléfono en la mano supera la desviación estándar de 1.0 m/s², y solo se miraba la intensidad | Se exige **ritmo de pasos**: ≥ 3 pasos en 2 s |
+| **La caída no se detectaba** | (1) Muchos teléfonos recortan el acelerómetro a ±2 g o ±4 g y el pico nunca llegaba a 2.5 g. (2) Al acomodarse en el suelo, la regla de "reposo" fallaba. | Impacto 1.8 g, ruta por **caída libre**, ángulo 35°, reposo 3.0 m/s², y el motivo del descarte en pantalla |
+
+### 3.1 `StepDetector` (`lib/core/sensors/step_detector.dart`)
+
+1. **Filtro pasa-bajos** (media móvil exponencial, α = 0.4, corte ≈ 5 Hz)
+   sobre |a|. Quita el ruido del sensor.
+2. **Umbral dinámico con histéresis**: se compara contra una línea base lenta
+   que sigue a la gravedad, no contra un 12 fijo. Un paso cuenta cuando la
+   señal supera la base en 0.8 m/s². No se puede contar otro hasta que la
+   señal vuelva por debajo de la base (−0.2 m/s²).
+3. **Periodo refractario de 300 ms** (máximo 200 pasos/min). El impulso de la
+   punta llega ~200 ms después del talón y ya no se cuenta como otro paso.
+
+Validación con pisadas sintéticas realistas (talón + rebote + punta + ruido),
+ejecutando el código real:
+
+| Caso | Método v1 | **StepDetector v2** |
+|---|---|---|
+| 20 pasos, bolsillo | 38 | **22** |
+| 20 pasos suaves, en la mano | — | **21** |
+| 30 pasos corriendo | — | **28** |
+| Teléfono quieto | 0 | **0** |
+
+También se probó un periodo refractario adaptativo. Se descartó porque perdía
+pasos a ritmo normal (2 pasos/s).
+
+### 3.2 Clasificación con cadencia
+
+| Estado | Regla |
+|---|---|
+| Quieto | std < **1.2** m/s² **o** < **3 pasos en 2 s** |
+| Corriendo | std ≥ 5.5 m/s² **o** ≥ **7 pasos en 3 s** (≈ 140 pasos/min) |
+| Caminando | en otro caso |
+
+Caminar rápido ronda 120–130 pasos/min y correr 150–180. La cadencia separa
+ambos aunque la intensidad quede cerca del umbral.
+
+Tiempos de aviso simulados (más ~0.3 s del motor de voz), todos ≤ 3 s:
+
+| Transición | Aviso |
+|---|---|
+| quieto → caminar | 2.1 s |
+| caminar → correr | 1.8 s |
+| caminar → quieto | 1.8 s |
+| girar o agitar el teléfono sin caminar | sin aviso ✔ |
+
+### 3.3 Caídas (`fall_detector.dart`)
+
+Una caída se confirma si se cumplen las tres condiciones:
+
+1. **Impacto ≥ 1.8 g**, o **≥ 1.4 g si antes hubo caída libre** (|a| < 0.5 g
+   durante ≥ 80 ms). La segunda vía cubre los teléfonos con el sensor
+   recortado y las caídas sobre superficies blandas.
+2. **Cambio de orientación ≥ 35°**: el vector de gravedad de antes (−1.5 a
+   −0.3 s) frente al de después (+0.5 a +1.5 s). De pie → tumbado ≈ 90°.
+3. **Reposo posterior**: desviación estándar ≤ 3.0 m/s².
+
+Los golpes al correr fallan la condición 3 y los saltos fallan la 2. Además
+hay una espera de 10 s entre detecciones.
+
+**Nuevo:** cuando se descarta un impacto por la orientación, el *Registro de
+eventos* lo explica, por ejemplo: *"Impacto 2.3 g descartado: giro 18°
+(< 35°)"*. Así se ve qué umbral ajustar en ⚙ Calibración. Los descartes por
+"siguió moviéndose" no se muestran, porque al correr son normales.
+
+---
+
+## 4. Historial de actividad física: CRUD con Supabase (BaaS)
+
+### 4.1 Por qué Supabase
+
+| | Supabase | Firebase (Firestore) |
+|---|---|---|
+| Modelo | PostgreSQL (tablas, SQL, `CHECK`) | Documentos NoSQL |
+| Seguridad | Row Level Security en SQL | Reglas en su propio lenguaje |
+| Validación en el servidor | `CHECK` en la tabla | Reglas |
+| Consultas de historial (orden, filtros, totales) | SQL natural | Requiere índices compuestos |
+
+Un historial de sesiones es tabular: fecha, duración, pasos, distancia. Encaja
+naturalmente en una tabla SQL.
+
+### 4.2 Base de datos (`supabase/schema.sql`)
+
+Tabla `public.activity_sessions`:
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | uuid | PK, generado |
+| `user_id` | uuid | `default auth.uid()`; lo pone la BD, no la app |
+| `title` | text | ≤ 80 caracteres |
+| `activity_type` | text | `walking` / `running` / `mixed` / `other` (CHECK) |
+| `source` | text | `manual` / `steps` / `gps` / `monitor` |
+| `started_at` | timestamptz | |
+| `duration_seconds` | int | ≥ 0 |
+| `steps` | int | ≥ 0 |
+| `distance_meters` | double | ≥ 0 |
+| `calories` | int | opcional |
+| `falls_detected` | int | caídas detectadas en la sesión (reto) |
+| `notes` | text | ≤ 500 caracteres |
+| `created_at`, `updated_at` | timestamptz | `updated_at` lo actualiza un trigger |
+
+**Seguridad:**
+- **RLS activado**, con 4 políticas (select / insert / update / delete) con
+  `auth.uid() = user_id`: cada deportista solo ve y modifica lo suyo.
+- `GRANT` solo al rol `authenticated`; el rol `anon` no tiene acceso.
+- **Inicio de sesión anónimo de Supabase**: la primera vez que se usa el
+  historial se crea un usuario anónimo para ese teléfono. La sesión queda
+  guardada, así que el historial se mantiene entre aperturas sin pedir un
+  correo (la app ya protege la entrada con la huella).
+- En la app va la **publishable key**, que es pública por diseño con RLS. La
+  *secret key* nunca va en la app.
+
+Prueba hecha contra el proyecto real:
+
+| Prueba | Resultado |
+|---|---|
+| Sesión anónima | ✔ |
+| Insert / select / update / delete | ✔ (`updated_at` cambia) |
+| Otro usuario ve las filas | no, lista vacía ✔ |
+| Sin token | 401 ✔ |
+| `activity_type` inválido | rechazado por CHECK ✔ |
+
+### 4.3 En la app
+
+```
+features/history/
+├── domain/
+│   ├── entities/activity_record.dart        # modelo + JSON
+│   ├── repositories/activity_history_repository.dart   # contrato CRUD
+│   └── services/calorie_estimator.dart      # kcal = MET × 70 kg × horas
+├── data/repositories/supabase_activity_history_repository.dart
+└── presentation/
+    ├── cubit/history_cubit.dart             # estado + CRUD + resumen
+    ├── pages/history_page.dart              # READ, filtros, resumen 7 días
+    ├── pages/activity_form_page.dart        # CREATE / UPDATE / DELETE
+    └── widgets/ (record_card, save_session_card, delete_record_dialog)
+```
+
+| Operación | Cómo se usa |
+|---|---|
+| **Create** | Al detener pasos, GPS o el detector aparece **"¡Sesión terminada! → Guardar"** con el formulario prellenado. También con **"Nuevo registro"** en Historial (manual). |
+| **Read** | Historial: lista ordenada por fecha, filtro por tipo, resumen de 7 días y resumen de *hoy* en el inicio. Desliza hacia abajo para actualizar. |
+| **Update** | Toca un registro → editar → *Guardar cambios*. |
+| **Delete** | Icono 🗑 en la tarjeta o en el formulario, con confirmación. Es optimista: si falla la red, el registro vuelve a la lista. |
+
+El formulario valida:
+- duración: 1–1440 min, obligatoria;
+- pasos: ≤ 200 000;
+- distancia: ≤ 500 km;
+- fecha: no puede ser futura.
+
+Las calorías se pueden calcular con el botón *Calcular* (METs: caminar 3.5,
+correr 9.8, mixta 6.0). Los errores de red se muestran en español ("Sin
+conexión a internet…").
+
+---
+
+## 5. Claymorfismo
+
+`lib/core/theme/clay_theme.dart` y `lib/core/widgets/clay.dart`.
+
+Simula superficies de plastilina:
+- colores pastel por módulo (lila, durazno, menta, cielo, mantequilla);
+- bordes muy redondeados (28 px o más);
+- **sombra exterior difusa** del color de la superficie;
+- **brillo blanco** arriba a la izquierda;
+- **degradado de fondo** de claro (arriba a la izquierda) a oscuro (abajo a
+  la derecha), que da el efecto "inflado". Flutter no tiene sombras
+  interiores, así que se simulan con este degradado, que va debajo del
+  contenido para no restar contraste a los textos.
+
+| Widget | Uso |
+|---|---|
+| `ClayContainer` | Tarjetas. `inset: true` para campos hundidos |
+| `ClayButton` | Botón que se "aplasta" al presionarlo (escala + menos sombra) |
+| `ClayIconButton`, `ClayIconBadge`, `ClayChoiceChip`, `ClayTextField`, `ClayStat` | Controles comunes |
+| `ClayScaffold` | Fondo con burbujas decorativas y cabecera con botón atrás |
+
+---
+
+## 6. Reto (v1): resumen de decisiones
+
+- **`sensors_plus` y no `activity_recognition_flutter`**:
+  - el reto necesita datos crudos de todos modos para las caídas;
+  - con datos crudos controlamos la latencia (límite de 3 s);
+  - funciona sin Google Play Services ni internet.
+- **`flutter_tts`**: motor de voz nativo de Android, sin conexión, con
+  ~0.3 s de latencia. Se prueba la voz en español en el orden
+  `es-US` → `es-MX` → `es-ES`. Cada aviso interrumpe al anterior
+  (`stop()` + `awaitSpeakCompletion(false)`).
+- **Debounce de estado estable (1 s)**: un estado se anuncia solo si se
+  mantiene 1 s sin interrupción y es distinto del último anunciado.
+- **Diálogo de caída**: no se puede cerrar sin responder; a los 15 s muestra un
+  recuadro rojo, vibra y repite la pregunta por voz. Las caídas detectadas se
+  guardan en el historial (`falls_detected`).
+- **Calibración en la app (⚙)**: los umbrales se ajustan sin recompilar,
+  porque la sensibilidad cambia entre teléfonos.
+
+---
+
+## 7. Permisos
+
+| Permiso | Para qué | En ejecución |
+|---|---|---|
+| `INTERNET` | Supabase. **Flutter solo lo añade en debug**: sin esta línea el APK release no tendría red | No |
+| `USE_BIOMETRIC` | Huella (Pigeon) | No |
+| `ACTIVITY_RECOGNITION` | Pasos y detector | **Sí** (`permission_handler`) |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | GPS | **Sí** (`geolocator`, juntos en Android 12+) |
+| `VIBRATE` | Diálogo de caída | No |
+| `HIGH_SAMPLING_RATE_SENSORS` | No limitar el muestreo en Android 12+ | No |
+| `<queries>` `TTS_SERVICE` | Que `flutter_tts` encuentre el motor de voz (Android 11+) | — |
+
+---
+
+## 8. Tests
 
 ```bash
-flutter build apk --release
-# build/app/outputs/flutter-apk/app-release.apk
+flutter test
 ```
 
----
-
-## 2. Parte básica (Platform Channels)
-
-| Módulo | Canal | Tipo | Archivos |
-|---|---|---|---|
-| Biometría | `com.tuinstituto.fitness/biometric` | MethodChannel | `features/auth/...`, `MainActivity.kt` |
-| Pasos | `com.tuinstituto.fitness/accelerometer` (+ `/control`) | EventChannel + MethodChannel | `accelerometer_datasource.dart`, `step_counter_widget.dart` |
-| GPS | `com.tuinstituto.fitness/gps` (+ `/stream`) | MethodChannel + EventChannel | `features/tracking/...` |
-
-Flujo: `LoginPage` (huella) → `HomePage` con la tarjeta del reto, el contador
-de pasos y la ruta GPS dibujada con `CustomPaint`.
-
----
-
-## 3. Reto: detector de actividad con aviso por voz
-
-Pantalla: **Home → "Detector de actividad (Reto)" → Iniciar detector**.
-
-```
-sensors_plus (50 Hz) ─┬─► ActivityClassifier ─► StableStateDebouncer ─► flutter_tts
-                      │     (ventana 1.5 s)       (1 s estable + distinto)   "Estás corriendo"
-                      └─► FallDetector ─► Diálogo "¿Estás bien?" (15 s → recordatorio) + voz
-```
-
-| Requisito | Dónde se cumple |
+| Archivo | Qué prueba |
 |---|---|
-| Detectar caminar / correr / detenerse de forma continua | `ActivityClassifier` evaluado cada 200 ms |
-| Anunciar cada cambio en voz alta, en español, en ≤ 3 s | `ActivityMonitorCubit` + `VoiceDataSourceImpl` (peor caso medido 2.4 s + ~0.3 s TTS) |
-| Detectar caída y mostrar diálogo inmediato | `FallDetector` (confirma 1.4 s tras el impacto) + `FallAlertDialog` |
-| Mensaje secundario a los 15 s sin respuesta | `FallAlertDialog` (recuadro rojo + vibración + aviso por voz) |
-| Evitar avisos repetitivos o falsos (debounce) | `StableStateDebouncer` |
-| Permisos declarados y pedidos en ejecución | `AndroidManifest.xml` + `MotionSensorDataSourceImpl.requestPermissions()` |
-
-### 3.1 Detección de actividad: `sensors_plus` vs `activity_recognition_flutter`
-
-| Criterio | `sensors_plus` | `activity_recognition_flutter` |
-|---|---|---|
-| Qué devuelve | Datos crudos x, y, z (m/s²) a la frecuencia pedida | Eventos ya clasificados (`WALKING`, `RUNNING`, `STILL`, `ON_FOOT`…) con confianza 0–100 |
-| Qué hay que procesar | Magnitud, ventana, umbrales y clasificación (lo hacemos nosotros) | Casi nada: filtrar por confianza |
-| Latencia | La controlamos (ventana 1.5 s + debounce 1 s) | La decide la API de Google Play Services; entrega eventos cuando el sistema detecta una transición y puede tardar bastante más de 3 s |
-| Soporte | Plugin oficial de *Flutter Community (plus)*, muy usado y con publicaciones frecuentes | Mantenido por carp.dk, comunidad mucho más pequeña; necesita servicio en primer plano y Google Play Services |
-| Caídas | Sirve (datos crudos) | No sirve |
-
-**Elección: `sensors_plus`.** Motivos:
-
-1. **El reto exige `sensors_plus` de todas formas** para detectar caídas. Usarlo
-   también para la actividad deja un único stream del sensor, una sola
-   dependencia y un solo permiso, en lugar de dos pipelines distintos.
-2. **El límite de 3 s.** Con datos crudos controlamos la latencia de punta a
-   punta. Con `activity_recognition_flutter` el sistema decide cuándo entregar
-   la transición y no podemos garantizar el tiempo exigido en la demostración.
-3. **Alcance de la app.** Solo hay que distinguir 3 estados (quieto, caminar,
-   correr) con el teléfono encima; no se necesita detectar bicicleta o
-   vehículo, que es donde el clasificador de Google aporta más.
-4. **Funciona sin Google Play Services ni internet**, útil en campo traviesa.
-
-El coste es procesar los datos nosotros: lo resolvemos con una métrica simple
-y explicable.
-
-**Algoritmo (`activity_classifier.dart`):**
-
-- Magnitud resultante: `|a| = √(x² + y² + z²)`. No depende de cómo esté
-  orientado el teléfono en el bolsillo; en reposo vale ≈ 9.81 m/s² (1 g).
-- Ventana deslizante de **1.5 s** (~75 muestras a 50 Hz): contiene ~3 pasos
-  caminando y ~4–5 corriendo, así que la medida es estable, y es lo bastante
-  corta para reaccionar rápido.
-- Desviación estándar de `|a|` en la ventana = intensidad del movimiento:
-
-| Estado | Desviación estándar | Valores típicos de referencia* |
-|---|---|---|
-| Quieto | `< 1.0 m/s²` | 0.05–0.5 (ruido del sensor y pulso de la mano) |
-| Caminando | `1.0 – 5.5 m/s²` | 1.5–4.5 |
-| Corriendo | `≥ 5.5 m/s²` | 6–12 |
-
-  \* Orientativos: dependen del teléfono y de dónde se lleve; por eso se
-  ajustan con el panel de calibración (sección 3.5).
-- Muestreo `SensorInterval.gameInterval` (20 ms ≈ 50 Hz): un paso dura ~500 ms
-  y un impacto de caída 20–100 ms; 50 Hz captura ambos sin el gasto de batería
-  del modo "fastest".
-
-### 3.2 Detección de caída (`fall_detector.dart`)
-
-Ningún paquete de actividad detecta caídas, así que se trabaja con los datos
-crudos de `sensors_plus` (`accelerometerEventStream`, **con** gravedad, porque
-necesitamos el vector de gravedad para medir la orientación).
-
-Se confirma una caída solo si se cumplen **tres condiciones**:
-
-| # | Condición | Umbral | Justificación |
-|---|---|---|---|
-| 1 | **Impacto**: pico de la magnitud | `≥ 2.5 g` (24.5 m/s²) | Caminar rara vez supera 1.5–2 g, mientras que una caída contra el suelo produce picos de 3 g o más. En la literatura de detectores por umbral, Bourke et al. (2007) obtienen ~2.7 g para un sensor en el muslo (equivalente al bolsillo del pantalón) y ~3.5 g en el tronco; se usa 2.5 g, algo por debajo, para no perder caídas simuladas "suaves" en la demo. Correr puede acercarse a ese valor, por eso el impacto solo no basta y se exigen las condiciones 2 y 3. |
-| 2 | **Cambio de postura**: ángulo entre el vector de gravedad medio antes (‑1.5 s a ‑0.3 s) y después (+0.4 s a +1.4 s) del impacto | `≥ 45°` | De pie el teléfono en el bolsillo está vertical; en el suelo queda casi horizontal (~90°). 45° está a mitad de camino y tolera que el teléfono gire algo en el bolsillo. |
-| 3 | **Reposo posterior**: desviación estándar de la magnitud entre +0.4 s y +1.4 s | `≤ 2.5 m/s²` | Tras una caída la persona queda en el suelo. Se ignoran los primeros 400 ms para no contar los rebotes del golpe. |
-
-**Mecanismos contra falsos positivos:**
-
-- *Pico de ruido aislado o golpe al correr*: cumple (1) pero el usuario sigue
-  moviéndose → falla (3), y la orientación no cambia → falla (2).
-- *Salto*: impacto + reposo, pero se aterriza de pie → falla (2).
-- *Varios picos del mismo golpe*: durante los primeros 400 ms se toma el pico
-  mayor como impacto (un solo evento por golpe).
-- *Cooldown de 10 s* tras una detección y no se evalúan caídas mientras el
-  diálogo está abierto, para no abrir varios diálogos por la misma caída.
-
-La confirmación llega **1.4 s después del impacto**, que para el usuario es
-inmediato, y el diálogo aparece en ese momento.
-
-**Diálogo (`fall_alert_dialog.dart`)**: no se puede cerrar tocando fuera ni con
-"atrás"; muestra una cuenta regresiva de 15 s. Si no hay respuesta aparece un
-**recuadro rojo secundario** pidiendo confirmación, el teléfono vibra y la voz
-repite: *"No hemos recibido respuesta. Por favor, confirma si estás bien."*
-
-### 3.3 Síntesis de voz: `flutter_tts`
-
-Se usa `flutter_tts` porque usa el **motor TTS nativo de Android**: funciona
-sin conexión, sin claves ni costo, con latencia baja (~0.2–0.4 s) y permite
-elegir idioma. Las alternativas en la nube (Google Cloud TTS, ElevenLabs…)
-necesitan internet y añaden segundos de red, lo que rompe el límite de 3 s en
-campo abierto.
-
-- Idioma: se prueban en orden `es-US`, `es-MX`, `es-ES`, `es` con
-  `isLanguageAvailable`; si el teléfono no tiene voz en español la app muestra
-  un aviso para instalarla.
-- `awaitSpeakCompletion(false)` y `stop()` antes de cada `speak()`: el aviso
-  más reciente interrumpe al anterior y nunca queda en cola, así no se acumula
-  retraso.
-- Volumen 1.0 (se usa al aire libre).
-- Frases: "Estás caminando", "Estás corriendo", "Te has detenido",
-  "Se detectó una posible caída. ¿Estás bien?".
-
-### 3.4 Control del ruido: debounce (`stable_state_debouncer.dart`)
-
-En streams, un *debounce* clásico emite un valor solo cuando el stream deja de
-emitir durante un tiempo (útil, por ejemplo, en un buscador mientras se
-escribe). El sensor **nunca deja de emitir**, así que aplicamos la misma idea
-al **valor**: un estado se anuncia solo si
-
-1. se ha mantenido **sin interrupciones durante 1000 ms**, y
-2. es **distinto del último estado anunciado**.
-
-Si aparece otro estado en medio, el cronómetro vuelve a cero.
-
-**¿Por qué 1000 ms?**
-
-- 1 s equivale a ~2 pasos caminando y ~3 corriendo: un tropiezo o un
-  acelerón de medio segundo no llega a anunciarse (verificado en las pruebas
-  con un pico de 600 ms de "corriendo" mientras se camina).
-- La ventana de 1.5 s ya suaviza la señal; el debounce solo tiene que filtrar
-  los cambios de clasificación que quedan cerca de los umbrales.
-- **Presupuesto de latencia (requisito ≤ 3 s):** el cambio aparece en la
-  ventana en ~0.6–1.4 s, el debounce añade 1.0 s y el TTS ~0.3 s. Peores casos
-  medidos con señales sintéticas (`test/activity_monitor_test.dart` y
-  simulación):
-
-| Transición | Tiempo hasta el aviso |
-|---|---|
-| quieto → caminar | 1.2 s |
-| caminar → correr | 1.8 s |
-| correr → caminar | 2.0 s |
-| caminar → quieto | 2.4 s |
-
-  Con un debounce de 1.5 s el peor caso subiría a ~2.9 s + TTS y pasaría del
-  límite; con menos de 0.7 s empiezan a colarse cambios falsos. Por eso el
-  control deslizante de la app permite solo 500–1400 ms.
-
-### 3.5 Calibración por dispositivo
-
-La sensibilidad del acelerómetro varía entre teléfonos. En el detector, el
-botón **⚙ (Calibración)** muestra la desviación estándar en vivo y permite
-ajustar sin recompilar: umbral de quieto, umbral de correr, debounce, impacto
-(g) y ángulo de orientación. Procedimiento sugerido antes de la demo:
-
-1. Teléfono en el bolsillo, quieto 10 s → anotar la desviación (debe quedar
-   por debajo del umbral "quieto").
-2. Caminar 20 s y correr 20 s → el umbral de correr debe quedar entre ambos
-   valores.
-3. "Probar diálogo" para comprobar el diálogo y la voz de caída.
+| `test/step_detector_test.dart` | Conteo de pasos caminando, en la mano, corriendo y quieto; compara con el método v1 |
+| `test/activity_monitor_test.dart` | Clasificador con y sin cadencia, debounce, latencia ≤ 3 s, caídas (impacto, caída libre, salto, correr) y motivo del descarte |
+| `test/history_test.dart` | JSON de Supabase, calorías, CRUD completo del `HistoryCubit` (incluida la reversión del borrado si falla la red) |
+| `test/widget_test.dart` | Login con huella: éxito y "sin huellas registradas" |
 
 ---
 
-## 4. Permisos
-
-| Permiso | Tipo | ¿Para qué? | ¿Se pide en ejecución? |
-|---|---|---|---|
-| `ACTIVITY_RECOGNITION` | Peligroso (Android 10+) | Datos de actividad física del usuario (contador de pasos y detector del reto) | **Sí**, `Permission.activityRecognition.request()` antes de iniciar el sensor |
-| `BODY_SENSORS` | Peligroso | Declarado en el taller. El acelerómetro no lo necesita y Android 16 lo sustituye por permisos de salud, por eso se solicita pero no se exige | Se solicita |
-| `HIGH_SAMPLING_RATE_SENSORS` | Normal (Android 12+) | Sin él los sensores quedan limitados a 200 Hz. Usamos 50 Hz, se declara para no depender del fabricante | No (se concede al instalar) |
-| `VIBRATE` | Normal | Vibración del diálogo de caída | No |
-| `<queries>` `TTS_SERVICE` | Visibilidad de paquetes (Android 11+) | Sin esta declaración `flutter_tts` no encuentra el motor de voz y la app queda muda sin dar error | No aplica |
-| `USE_BIOMETRIC`, `ACCESS_FINE/COARSE_LOCATION` | — | Parte básica (huella y GPS) | Ubicación sí |
-
-Además, mientras el detector está activo la pantalla se mantiene encendida
-(`FLAG_KEEP_SCREEN_ON` vía el canal `com.tuinstituto.fitness/screen`): si se
-apaga, Android pausa la app y los avisos se pierden durante la carrera.
-
----
-
-## 5. Estructura
+## 9. Estructura
 
 ```
 lib/
+├── main.dart                         # Supabase.initialize + DI + tema clay
 ├── core/
-│   ├── di/injection_container.dart          # get_it
-│   └── platform/
-│       ├── platform_channels.dart
-│       └── screen_service.dart              # reto: pantalla encendida
-├── features/
-│   ├── auth/ ...                            # Módulo 1 (+ entidades/datasource de pasos)
-│   ├── steps/presentation/widgets/step_counter_widget.dart
-│   ├── tracking/ ...                        # Módulo 3 (GPS)
-│   └── activity_monitor/                    # RETO
-│       ├── data/datasources/
-│       │   ├── motion_sensor_datasource.dart   # sensors_plus + permisos
-│       │   └── voice_datasource.dart           # flutter_tts
-│       ├── domain/
-│       │   ├── entities/ (detection_config, motion_activity)
-│       │   └── services/ (activity_classifier, fall_detector, stable_state_debouncer)
-│       └── presentation/
-│           ├── cubit/ (activity_monitor_cubit, activity_monitor_state)
-│           ├── pages/activity_monitor_page.dart
-│           └── widgets/ (fall_alert_dialog, calibration_sheet)
-└── main.dart
-test/
-├── activity_monitor_test.dart   # clasificador, debounce, latencia ≤ 3 s, caídas
-└── widget_test.dart             # login
+│   ├── config/supabase_config.dart
+│   ├── di/injection_container.dart   # get_it
+│   ├── platform/                     # device_api.g.dart (Pigeon) + screen_service
+│   ├── sensors/                      # accel_sample, motion_sensor_datasource, step_detector
+│   ├── theme/clay_theme.dart
+│   ├── utils/formatters.dart
+│   └── widgets/clay.dart
+└── features/
+    ├── auth/              # huella (Pigeon)
+    ├── home/              # inicio con resumen de hoy
+    ├── steps/             # contador de pasos (sensors_plus)
+    ├── tracking/          # ruta GPS (geolocator)
+    ├── activity_monitor/  # reto: voz + caídas
+    └── history/           # CRUD Supabase
+pigeons/device_api.dart    # definición Pigeon
+supabase/schema.sql        # tabla, RLS, trigger
 ```
-
-## 6. Referencias
-
-- sensors_plus: https://pub.dev/packages/sensors_plus
-- activity_recognition_flutter: https://pub.dev/packages/activity_recognition_flutter
-- flutter_tts: https://pub.dev/packages/flutter_tts
-- Bourke, A. K., O'Brien, J. V., & Lyons, G. M. (2007). *Evaluation of a
-  threshold-based tri-axial accelerometer fall detection algorithm*. Gait &
-  Posture, 26(2), 194–199.

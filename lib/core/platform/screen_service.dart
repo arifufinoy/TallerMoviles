@@ -1,20 +1,23 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'platform_channels.dart';
+import 'device_api.g.dart';
 
-/// Mantiene la pantalla encendida mientras el detector está activo
-/// (MethodChannel → FLAG_KEEP_SCREEN_ON en MainActivity).
+/// Mantiene la pantalla encendida mientras el detector está activo.
+/// Usa la API generada por Pigeon (ScreenHostApi) en lugar de un
+/// MethodChannel escrito a mano.
 class ScreenService {
-  final MethodChannel _channel = const MethodChannel(PlatformChannels.screen);
+  final ScreenHostApi _api;
+
+  ScreenService({ScreenHostApi? api}) : _api = api ?? ScreenHostApi();
 
   Future<void> keepScreenOn(bool enable) async {
     try {
-      await _channel.invokeMethod('keepScreenOn', {'enable': enable});
+      await _api.keepScreenOn(enable);
     } on PlatformException catch (e) {
       debugPrint('No se pudo cambiar el estado de la pantalla: ${e.message}');
     } on MissingPluginException {
-      // Plataformas sin implementación (tests, iOS): no hacemos nada.
+      // Tests o plataformas sin implementación: no hacemos nada.
     }
   }
 }

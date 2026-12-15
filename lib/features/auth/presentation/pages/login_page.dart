@@ -1,7 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/theme/clay_theme.dart';
+import '../../../../core/widgets/clay.dart';
 import '../bloc/auth_bloc.dart';
 
+/// Pantalla de login con huella (claymorfismo).
 class LoginPage extends StatelessWidget {
   final VoidCallback onAuthSuccess;
 
@@ -9,77 +13,80 @@ class LoginPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: BlocListener<AuthBloc, AuthState>(
+    return ClayScaffold(
+      title: '',
+      showBack: false,
+      body: BlocConsumer<AuthBloc, AuthState>(
         listener: (context, state) {
           if (state is AuthSuccess) {
             onAuthSuccess();
           } else if (state is AuthFailure) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(state.message),
-                backgroundColor: Colors.red,
-              ),
-            );
+            showClaySnack(context, state.message, error: true);
           }
         },
-        child: BlocBuilder<AuthBloc, AuthState>(
-          builder: (context, state) {
-            return Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                ),
-              ),
-              child: SafeArea(
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.fitness_center,
-                        size: 100,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(height: 24),
-                      const Text(
-                        'Fitness Tracker',
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+        builder: (context, state) {
+          final loading = state is AuthLoading;
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const ClayIconBadge(
+                    icon: Icons.directions_run_rounded,
+                    color: ClayColors.peach,
+                    iconColor: ClayColors.orange,
+                    size: 120,
+                  ),
+                  const SizedBox(height: 28),
+                  Text(
+                    'Fitness Tracker',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Tu entrenamiento, tus pasos y tus rutas',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 36),
+                  ClayContainer(
+                    color: ClayColors.lilac,
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        const ClayIconBadge(
+                          icon: Icons.fingerprint_rounded,
+                          color: ClayColors.surface,
+                          iconColor: ClayColors.primary,
+                          size: 84,
                         ),
-                      ),
-                      const SizedBox(height: 48),
-                      if (state is AuthLoading)
-                        const CircularProgressIndicator(color: Colors.white)
-                      else
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            context
-                                .read<AuthBloc>()
-                                .add(AuthenticateRequested());
-                          },
-                          icon: const Icon(Icons.fingerprint),
-                          label: const Text('Autenticar con Huella'),
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 32,
-                              vertical: 16,
-                            ),
-                            backgroundColor: Colors.white,
-                            foregroundColor: const Color(0xFF6366F1),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Ingresa con tu huella',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: ClayColors.ink,
                           ),
                         ),
-                    ],
+                        const SizedBox(height: 20),
+                        ClayButton(
+                          label: 'Autenticar con Huella',
+                          icon: Icons.fingerprint_rounded,
+                          loading: loading,
+                          onPressed: () => context.read<AuthBloc>().add(
+                            AuthenticateRequested(),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

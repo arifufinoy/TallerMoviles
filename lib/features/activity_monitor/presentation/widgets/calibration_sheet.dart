@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/theme/clay_theme.dart';
+import '../../../../core/widgets/clay.dart';
 import '../../domain/entities/detection_config.dart';
 import '../cubit/activity_monitor_cubit.dart';
 import '../cubit/activity_monitor_state.dart';
@@ -19,10 +21,8 @@ class CalibrationSheet extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => BlocProvider.value(
-        value: cubit,
-        child: const CalibrationSheet(),
-      ),
+      builder: (_) =>
+          BlocProvider.value(value: cubit, child: const CalibrationSheet()),
     );
   }
 
@@ -40,15 +40,16 @@ class CalibrationSheet extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Calibración',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const Text(
+                  'Calibración',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 4),
                 Text(
                   std == null
                       ? 'Inicia el detector para ver valores en vivo.'
                       : 'Desviación estándar actual: ${std.toStringAsFixed(2)} m/s²',
-                  style: TextStyle(color: Colors.grey[700]),
+                  style: const TextStyle(color: ClayColors.inkSoft),
                 ),
                 const SizedBox(height: 12),
                 _slider(
@@ -57,11 +58,14 @@ class CalibrationSheet extends StatelessWidget {
                   min: 0.3,
                   max: 3.0,
                   unit: 'm/s²',
-                  onChanged: (v) => cubit.updateConfig(c.copyWith(
-                    stationaryStdMax: v,
-                    runningStdMin:
-                        c.runningStdMin <= v + 0.5 ? v + 0.5 : null,
-                  )),
+                  onChanged: (v) => cubit.updateConfig(
+                    c.copyWith(
+                      stationaryStdMax: v,
+                      runningStdMin: c.runningStdMin <= v + 0.5
+                          ? v + 0.5
+                          : null,
+                    ),
+                  ),
                 ),
                 _slider(
                   label: 'Corriendo si std ≥',
@@ -69,11 +73,13 @@ class CalibrationSheet extends StatelessWidget {
                   min: 3.0,
                   max: 10.0,
                   unit: 'm/s²',
-                  onChanged: (v) => cubit.updateConfig(c.copyWith(
-                    runningStdMin: v < c.stationaryStdMax + 0.5
-                        ? c.stationaryStdMax + 0.5
-                        : v,
-                  )),
+                  onChanged: (v) => cubit.updateConfig(
+                    c.copyWith(
+                      runningStdMin: v < c.stationaryStdMax + 0.5
+                          ? c.stationaryStdMax + 0.5
+                          : v,
+                    ),
+                  ),
                 ),
                 _slider(
                   label: 'Debounce (estado estable)',
@@ -90,11 +96,12 @@ class CalibrationSheet extends StatelessWidget {
                 _slider(
                   label: 'Impacto de caída ≥',
                   value: c.impactThreshold / DetectionConfig.g,
-                  min: 1.8,
+                  min: 1.4,
                   max: 4.0,
                   unit: 'g',
                   onChanged: (v) => cubit.updateConfig(
-                      c.copyWith(impactThreshold: v * DetectionConfig.g)),
+                    c.copyWith(impactThreshold: v * DetectionConfig.g),
+                  ),
                 ),
                 _slider(
                   label: 'Cambio de orientación ≥',
@@ -104,36 +111,46 @@ class CalibrationSheet extends StatelessWidget {
                   divisions: 12,
                   unit: '°',
                   decimals: 0,
-                  onChanged: (v) => cubit.updateConfig(
-                      c.copyWith(orientationChangeDeg: v)),
+                  onChanged: (v) =>
+                      cubit.updateConfig(c.copyWith(orientationChangeDeg: v)),
                 ),
                 Text(
                   'Latencia máxima teórica del aviso: '
                   '${(c.worstCaseLatencyMs / 1000).toStringAsFixed(1)} s '
                   '(ventana ${c.windowMs} ms + debounce ${c.debounceMs} ms)',
-                  style: TextStyle(color: Colors.grey[700], fontSize: 12),
+                  style: const TextStyle(
+                    color: ClayColors.inkSoft,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton(
+                      child: ClayButton(
+                        label: 'Restaurar',
+                        icon: Icons.settings_backup_restore_rounded,
+                        color: ClayColors.surface,
+                        foreground: ClayColors.ink,
+                        height: 50,
                         onPressed: () =>
                             cubit.updateConfig(const DetectionConfig()),
-                        child: const Text('Restaurar valores'),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: ClayButton(
+                        label: 'Probar diálogo',
+                        icon: Icons.personal_injury_rounded,
+                        color: ClayColors.peach,
+                        foreground: ClayColors.ink,
+                        height: 50,
                         onPressed: state.pendingFall == null
                             ? () {
                                 Navigator.of(context).pop();
                                 cubit.simulateFall();
                               }
                             : null,
-                        icon: const Icon(Icons.personal_injury),
-                        label: const Text('Probar diálogo'),
                       ),
                     ),
                   ],
@@ -159,8 +176,10 @@ class CalibrationSheet extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('$label ${value.toStringAsFixed(decimals)} $unit',
-            style: const TextStyle(fontWeight: FontWeight.w500)),
+        Text(
+          '$label ${value.toStringAsFixed(decimals)} $unit',
+          style: const TextStyle(fontWeight: FontWeight.w500),
+        ),
         Slider(
           value: value.clamp(min, max),
           min: min,

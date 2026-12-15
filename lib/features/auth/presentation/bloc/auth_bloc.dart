@@ -1,5 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
+
 import '../../domain/usecases/authenticate_user.dart';
 import '../../domain/entities/auth_result.dart';
 
@@ -18,7 +19,9 @@ abstract class AuthState extends Equatable {
 }
 
 class AuthInitial extends AuthState {}
+
 class AuthLoading extends AuthState {}
+
 class AuthSuccess extends AuthState {
   final AuthResult result;
   AuthSuccess(this.result);
@@ -26,6 +29,7 @@ class AuthSuccess extends AuthState {
   @override
   List<Object> get props => [result];
 }
+
 class AuthFailure extends AuthState {
   final String message;
   AuthFailure(this.message);

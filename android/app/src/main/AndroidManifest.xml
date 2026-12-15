@@ -1,20 +1,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permisos necesarios (parte básica del taller) -->
+    <!-- Supabase (historial). Flutter solo lo añade en el manifest de debug:
+         sin esta línea el APK release no tiene internet. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- Biometría (Pigeon + BiometricPrompt) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
-    <uses-permission android:name="android.permission.BODY_SENSORS"/>
+
+    <!-- Pasos / detector de actividad (sensors_plus). Se pide en ejecución. -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
+
+    <!-- GPS (geolocator). Android 12+: se piden juntos en ejecución. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
 
-    <!-- ═══ RETO: detector de actividad con aviso por voz ═══ -->
-    <!-- Vibración del diálogo "¿Estás bien?" tras una caída (permiso normal) -->
+    <!-- Reto: vibración del diálogo "¿Estás bien?" (permiso normal) -->
     <uses-permission android:name="android.permission.VIBRATE"/>
-    <!-- Android 12+ (API 31) limita los sensores a 200 Hz sin este permiso.
-         Usamos ~50 Hz, así que no es imprescindible, pero se declara para
-         que el muestreo no quede limitado en ningún dispositivo. Es un
-         permiso normal: se concede al instalar, no se pide en ejecución. -->
+    <!-- Android 12+ limita los sensores a 200 Hz sin este permiso normal.
+         Usamos ~50 Hz; se declara para no depender del fabricante. -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS"/>
 
     <application
@@ -42,22 +45,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Meta-data crítica para Android v2 embedding -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
 
     </application>
 
-    <!-- Generado por Flutter (procesar texto) -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
-        <!-- RETO: flutter_tts. Desde Android 11 (API 30) la app debe declarar
-             que consulta el servicio TTS; sin esto no encuentra el motor de
-             voz y no se escucha nada. -->
+        <!-- flutter_tts: desde Android 11 hay que declarar que se consulta
+             el servicio de voz; sin esto la app queda muda. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>

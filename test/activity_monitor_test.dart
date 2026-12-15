@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fitness_tracker/core/sensors/step_detector.dart';
 import 'package:fitness_tracker/features/activity_monitor/domain/entities/detection_config.dart';
 import 'package:fitness_tracker/features/activity_monitor/domain/entities/motion_activity.dart';
 import 'package:fitness_tracker/features/activity_monitor/domain/services/activity_classifier.dart';
@@ -20,16 +21,20 @@ List<AccelSample> synth({
   for (var t = 0; t < ms; t += 20) {
     final osc = amplitude * math.sin(2 * math.pi * freqHz * t / 1000);
     // La oscilación se suma en la dirección de la gravedad
-    final g = math.sqrt(gravity[0] * gravity[0] +
-        gravity[1] * gravity[1] +
-        gravity[2] * gravity[2]);
+    final g = math.sqrt(
+      gravity[0] * gravity[0] +
+          gravity[1] * gravity[1] +
+          gravity[2] * gravity[2],
+    );
     final k = (g + osc) / g;
-    out.add(AccelSample(
-      start.add(Duration(milliseconds: t)),
-      gravity[0] * k,
-      gravity[1] * k,
-      gravity[2] * k,
-    ));
+    out.add(
+      AccelSample(
+        start.add(Duration(milliseconds: t)),
+        gravity[0] * k,
+        gravity[1] * k,
+        gravity[2] * k,
+      ),
+    );
   }
   return out;
 }
@@ -59,6 +64,27 @@ void main() {
       expect(classify(12), MotionActivity.running); // std ≈ 8.5
     });
 
+    test('v2: movimiento sin ritmo de pasos se considera quieto', () {
+      final c = ActivityClassifier(config);
+      final samples = synth(start: t0, ms: 2000, amplitude: 4);
+      samples.forEach(c.addSample);
+      // StepDetector sin pasos (p. ej. al girar el teléfono en la mano)
+      final reading = c.classify(samples.last.time, steps: StepDetector());
+      expect(reading?.activity, MotionActivity.stationary);
+    });
+
+    test('v2: con ritmo de pasos sí cuenta como caminar', () {
+      final c = ActivityClassifier(config);
+      final steps = StepDetector();
+      final samples = synth(start: t0, ms: 3000, amplitude: 4);
+      for (final s in samples) {
+        c.addSample(s);
+        steps.addSample(s);
+      }
+      final reading = c.classify(samples.last.time, steps: steps);
+      expect(reading?.activity, MotionActivity.walking);
+    });
+
     test('sin muestras suficientes devuelve null', () {
       final c = ActivityClassifier(config);
       c.addSample(AccelSample(t0, 0, 9.81, 0));
@@ -68,20 +94,35 @@ void main() {
 
   group('StableStateDebouncer', () {
     test('solo emite tras mantenerse estable el tiempo definido', () {
-      final d = StableStateDebouncer<String>(const Duration(milliseconds: 1000));
+      final d = StableStateDebouncer<String>(
+        const Duration(milliseconds: 1000),
+      );
       expect(d.add('caminar', t0), isNull);
-      expect(d.add('caminar', t0.add(const Duration(milliseconds: 600))), isNull);
-      expect(d.add('caminar', t0.add(const Duration(milliseconds: 1000))),
-          'caminar');
+      expect(
+        d.add('caminar', t0.add(const Duration(milliseconds: 600))),
+        isNull,
+      );
+      expect(
+        d.add('caminar', t0.add(const Duration(milliseconds: 1000))),
+        'caminar',
+      );
     });
 
     test('un pico corto no se anuncia y no repite el estado anunciado', () {
-      final d = StableStateDebouncer<String>(const Duration(milliseconds: 1000));
+      final d = StableStateDebouncer<String>(
+        const Duration(milliseconds: 1000),
+      );
       d.add('caminar', t0);
       d.add('caminar', t0.add(const Duration(milliseconds: 1000))); // anunciado
       // Pico de 400 ms de "correr"
-      expect(d.add('correr', t0.add(const Duration(milliseconds: 1200))), isNull);
-      expect(d.add('correr', t0.add(const Duration(milliseconds: 1600))), isNull);
+      expect(
+        d.add('correr', t0.add(const Duration(milliseconds: 1200))),
+        isNull,
+      );
+      expect(
+        d.add('correr', t0.add(const Duration(milliseconds: 1600))),
+        isNull,
+      );
       // Vuelve a caminar: ya se anunció, no se repite
       for (var ms = 1800; ms <= 4000; ms += 200) {
         expect(d.add('caminar', t0.add(Duration(milliseconds: ms))), isNull);
@@ -90,17 +131,22 @@ void main() {
 
     test('transformer de stream', () async {
       var now = t0;
-      final stream = Stream.fromIterable([
-        for (var i = 0; i < 10; i++) 'a',
-        for (var i = 0; i < 2; i++) 'b',
-        for (var i = 0; i < 10; i++) 'c',
-      ]).map((s) {
-        now = now.add(const Duration(milliseconds: 200));
-        return s;
-      }).transform(StableStateDebouncer.transformer(
-        const Duration(milliseconds: 1000),
-        clock: () => now,
-      ));
+      final stream =
+          Stream.fromIterable([
+                for (var i = 0; i < 10; i++) 'a',
+                for (var i = 0; i < 2; i++) 'b',
+                for (var i = 0; i < 10; i++) 'c',
+              ])
+              .map((s) {
+                now = now.add(const Duration(milliseconds: 200));
+                return s;
+              })
+              .transform(
+                StableStateDebouncer.transformer(
+                  const Duration(milliseconds: 1000),
+                  clock: () => now,
+                ),
+              );
       expect(await stream.toList(), ['a', 'c']);
     });
   });
@@ -109,7 +155,8 @@ void main() {
     test('caminar → correr se anuncia en menos de 3 s', () {
       final c = ActivityClassifier(config);
       final d = StableStateDebouncer<MotionActivity>(
-          Duration(milliseconds: config.debounceMs));
+        Duration(milliseconds: config.debounceMs),
+      );
 
       final walk = synth(start: t0, ms: 5000, amplitude: 4);
       final changeAt = t0.add(const Duration(milliseconds: 5000));
@@ -120,7 +167,9 @@ void main() {
       for (final s in [...walk, ...run]) {
         c.addSample(s);
         if (!s.time.isBefore(nextEval)) {
-          nextEval = s.time.add(Duration(milliseconds: config.evaluationPeriodMs));
+          nextEval = s.time.add(
+            Duration(milliseconds: config.evaluationPeriodMs),
+          );
           final r = c.classify(s.time);
           if (r == null) continue;
           final a = d.add(r.activity, s.time);
@@ -167,7 +216,40 @@ void main() {
     });
 
     test('impacto por debajo del umbral no es caída', () {
-      expect(run(fall(after: const [9.81, 0, 0], peak: 18)), isNull);
+      // 15 m/s² ≈ 1.5 g < 1.8 g y sin caída libre previa
+      expect(run(fall(after: const [9.81, 0, 0], peak: 15)), isNull);
+    });
+
+    test('v2: caída libre + impacto suave (≥ 1.4 g) sí es caída', () {
+      final pre = synth(start: t0, ms: 2000, amplitude: 0.3);
+      final ffStart = t0.add(const Duration(milliseconds: 2000));
+      final freeFall = [
+        for (var ms = 0; ms < 160; ms += 20)
+          AccelSample(ffStart.add(Duration(milliseconds: ms)), 0, 2.0, 0),
+      ];
+      final impactTime = ffStart.add(const Duration(milliseconds: 160));
+      final post = synth(
+        start: impactTime.add(const Duration(milliseconds: 20)),
+        ms: 2000,
+        amplitude: 0.3,
+        gravity: const [9.81, 0, 0],
+      );
+      final ev = run([
+        ...pre,
+        ...freeFall,
+        AccelSample(impactTime, 0, 15, 0),
+        ...post,
+      ]);
+      expect(ev, isNotNull);
+      expect(ev!.hadFreeFall, isTrue);
+    });
+
+    test('v2: deja el motivo cuando descarta un impacto', () {
+      final f = FallDetector(config);
+      for (final s in fall(after: const [0, 9.81, 0])) {
+        f.addSample(s);
+      }
+      expect(f.lastRejection, contains('giro'));
     });
 
     test('impacto seguido de movimiento intenso (correr) no es caída', () {
@@ -180,10 +262,7 @@ void main() {
         freqHz: 3,
         gravity: const [9.81, 0, 0],
       );
-      expect(
-        run([...pre, AccelSample(impactTime, 0, 30, 0), ...post]),
-        isNull,
-      );
+      expect(run([...pre, AccelSample(impactTime, 0, 30, 0), ...post]), isNull);
     });
   });
 }

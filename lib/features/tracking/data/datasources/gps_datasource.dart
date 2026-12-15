@@ -1,67 +1,86 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:permission_handler/permission_handler.dart';
-import '../../../../core/platform/platform_channels.dart';
+import 'package:geolocator/geolocator.dart';
+
 import '../../domain/entities/location_point.dart';
 
-/// DataSource para GPS
+/// Resultado de preparar el GPS antes de rastrear.
+enum GpsReadiness { ready, serviceDisabled, denied, deniedForever }
+
+/// GPS con el plugin **geolocator**.
 ///
-/// EXPLICACIÓN DIDÁCTICA:
-/// - Combina MethodChannel (operaciones puntuales)
-/// - Con EventChannel (stream de ubicaciones)
+/// v2: reemplaza al MethodChannel/EventChannel 'com.tuinstituto.fitness/gps'
+/// y al LocationManager que manejábamos a mano en MainActivity. El plugin ya
+/// pide los permisos, comprueba el servicio de ubicación y entrega un Stream.
 abstract class GpsDataSource {
-  Future<LocationPoint?> getCurrentLocation();
-  Stream<LocationPoint> get locationStream;
-  Future<bool> isGpsEnabled();
-  Future<bool> requestPermissions();
+  Future<GpsReadiness> prepare();
+  Future<LocationPoint?> currentLocation();
+  Stream<LocationPoint> track();
+  Future<void> openLocationSettings();
+  Future<void> openAppSettings();
 }
 
 class GpsDataSourceImpl implements GpsDataSource {
-  final MethodChannel _methodChannel = const MethodChannel(
-    PlatformChannels.gps,
-  );
-
-  final EventChannel _eventChannel = const EventChannel(
-    '${PlatformChannels.gps}/stream',
-  );
+  @override
+  Future<GpsReadiness> prepare() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      return GpsReadiness.serviceDisabled;
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      // Android 12+: pide FINE y COARSE en la misma solicitud
+      permission = await Geolocator.requestPermission();
+    }
+    switch (permission) {
+      case LocationPermission.always:
+      case LocationPermission.whileInUse:
+        return GpsReadiness.ready;
+      case LocationPermission.deniedForever:
+        return GpsReadiness.deniedForever;
+      case LocationPermission.denied:
+      case LocationPermission.unableToDetermine:
+        return GpsReadiness.denied;
+    }
+  }
 
   @override
-  Future<LocationPoint?> getCurrentLocation() async {
+  Future<LocationPoint?> currentLocation() async {
     try {
-      final result = await _methodChannel.invokeMethod('getCurrentLocation');
-      if (result != null) {
-        return LocationPoint.fromMap(result as Map<dynamic, dynamic>);
-      }
-      return null;
-    } on PlatformException catch (e) {
-      debugPrint('Error obteniendo ubicación: ${e.message}');
-      return null;
+      final p = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+      return _toPoint(p);
+    } catch (_) {
+      final last = await Geolocator.getLastKnownPosition();
+      return last == null ? null : _toPoint(last);
     }
   }
 
   @override
-  Stream<LocationPoint> get locationStream {
-    return _eventChannel.receiveBroadcastStream().map((event) {
-      return LocationPoint.fromMap(event as Map<dynamic, dynamic>);
-    });
+  Stream<LocationPoint> track() {
+    return Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        // Nuevo punto cada 3 m o cada segundo
+        distanceFilter: 3,
+        intervalDuration: const Duration(seconds: 1),
+      ),
+    ).map(_toPoint);
   }
 
   @override
-  Future<bool> isGpsEnabled() async {
-    try {
-      return await _methodChannel.invokeMethod<bool>('isGpsEnabled') ?? false;
-    } on PlatformException {
-      return false;
-    }
-  }
+  Future<void> openLocationSettings() => Geolocator.openLocationSettings();
 
   @override
-  Future<bool> requestPermissions() async {
-    final locationStatus = await Permission.location.request();
-    if (!locationStatus.isGranted) {
-      final whenInUseStatus = await Permission.locationWhenInUse.request();
-      return whenInUseStatus.isGranted;
-    }
-    return locationStatus.isGranted;
-  }
+  Future<void> openAppSettings() => Geolocator.openAppSettings();
+
+  static LocationPoint _toPoint(Position p) => LocationPoint(
+    latitude: p.latitude,
+    longitude: p.longitude,
+    altitude: p.altitude,
+    speed: p.speed < 0 ? 0 : p.speed,
+    accuracy: p.accuracy,
+    timestamp: p.timestamp,
+  );
 }
